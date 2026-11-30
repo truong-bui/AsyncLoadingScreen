@@ -87,10 +87,15 @@ private:
 	void HandleMoviePlaybackFinished();
 
 	/**
-	 * Polled from FCoreDelegates::OnSamplingInput while the loading screen is up; stops the
-	 * loading screen once PSO precaching is done (or timed out) and the minimum display time has elapsed
+	 * Polled from FSlateApplication::OnPostTick while the loading screen is up; stops the
+	 * loading screen once PSO precaching is done (or timed out) and the minimum display time has elapsed.
+	 * Bound to OnPostTick because the movie player's post-load wait loop ticks Slate every iteration on
+	 * every supported engine version, while FCoreDelegates::OnSamplingInput is only broadcast there on UE 5.7+
 	 */
-	void PollPSOPrecaching();
+	void PollPSOPrecaching(float DeltaTime);
+
+	/** Unbind PollPSOPrecaching from FSlateApplication::OnPostTick, if bound */
+	void RemovePSOPrecachePoll();
 private:
 
 	bool bIsStartupLoadingScreen = false;
@@ -108,5 +113,5 @@ private:
 	float CachedMinimumDisplayTime = -1.0f;
 	double MoviePlaybackStartTime = 0.0;
 	double PSOWaitPhaseStartTime = 0.0;
-	FDelegateHandle SamplingInputHandle;
+	FDelegateHandle PostTickHandle;
 };
