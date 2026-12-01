@@ -19,7 +19,6 @@
 #include "Engine/Texture2D.h"
 #include "ShaderPipelineCache.h"
 #include "PipelineStateCache.h"
-#include "Misc/CoreDelegates.h"
 
 DEFINE_LOG_CATEGORY(LogAsyncLoadingScreen);
 
@@ -57,11 +56,7 @@ void FAsyncLoadingScreenModule::ShutdownModule()
 		GetMoviePlayer()->OnMoviePlaybackFinished().RemoveAll(this);
 	}
 
-	if (SamplingInputHandle.IsValid())
-	{
-		FCoreDelegates::OnSamplingInput.Remove(SamplingInputHandle);
-		SamplingInputHandle.Reset();
-	}
+	RemovePSOPrecachePoll();
 
 	if (bPSOBoostActive)
 	{
@@ -205,26 +200,33 @@ void FAsyncLoadingScreenModule::HandleMoviePlaybackStarted()
 		bPSOBoostActive = true;
 	}
 
-	if (bWaitForPSOPrecache && !SamplingInputHandle.IsValid())
+	if (bWaitForPSOPrecache && !PostTickHandle.IsValid() && FSlateApplication::IsInitialized())
 	{
-		// OnMoviePlaybackTick is not broadcast from the movie player's post-load wait loop, but OnSamplingInput is, every iteration on the game thread
-		SamplingInputHandle = FCoreDelegates::OnSamplingInput.AddRaw(this, &FAsyncLoadingScreenModule::PollPSOPrecaching);
+		// The movie player's post-load wait loop calls FSlateApplication::Tick() every iteration on the game thread,
+		// so OnPostTick fires there on every supported engine version. FCoreDelegates::OnSamplingInput is only
+		// broadcast from that loop on UE 5.7+, which left the poll dead on 5.6 and earlier (issue #157).
+		PostTickHandle = FSlateApplication::Get().OnPostTick().AddRaw(this, &FAsyncLoadingScreenModule::PollPSOPrecaching);
 	}
 }
 
-void FAsyncLoadingScreenModule::PollPSOPrecaching()
+void FAsyncLoadingScreenModule::PollPSOPrecaching(float DeltaTime)
 {
-	// Note: don't check IsMovieCurrentlyPlaying() here; it returns false once the movie player enters its wait loop
-	// (the sync mechanism is destroyed on entry), which is exactly when this poll runs. The OnSamplingInput binding
-	// is already scoped to the loading screen's lifetime by HandleMoviePlaybackStarted/Finished.
-	if (!bWaitForPSOPrecache)
+	if (!bWaitForPSOPrecache || !IsInGameThread())
+	{
+		return;
+	}
+
+	// While the movie is playing the level is still loading; IsMovieCurrentlyPlaying() flips to false when the
+	// movie player enters its post-load wait loop (the sync mechanism is destroyed on entry), which is the phase
+	// this poll is meant to measure and end. Unlike OnSamplingInput, OnPostTick also fires outside that loop.
+	if (GetMoviePlayer()->IsMovieCurrentlyPlaying())
 	{
 		return;
 	}
 
 	const double CurrentTime = FPlatformTime::Seconds();
 
-	// While a loading screen is up, OnSamplingInput only fires from the wait loop entered after level loading completes,
+	// The guards above mean this poll only runs from the wait loop entered after level loading completes,
 	// so the first callback marks the start of the PSO wait phase for the timeout
 	if (PSOWaitPhaseStartTime == 0.0)
 	{
@@ -244,21 +246,28 @@ void FAsyncLoadingScreenModule::PollPSOPrecaching()
 		}
 
 		bWaitForPSOPrecache = false;
-		FCoreDelegates::OnSamplingInput.Remove(SamplingInputHandle);
-		SamplingInputHandle.Reset();
+		RemovePSOPrecachePoll();
 
 		GetMoviePlayer()->StopMovie();
+	}
+}
+
+void FAsyncLoadingScreenModule::RemovePSOPrecachePoll()
+{
+	if (PostTickHandle.IsValid())
+	{
+		if (FSlateApplication::IsInitialized())
+		{
+			FSlateApplication::Get().OnPostTick().Remove(PostTickHandle);
+		}
+		PostTickHandle.Reset();
 	}
 }
 
 void FAsyncLoadingScreenModule::HandleMoviePlaybackFinished()
 {
 	// The loading screen can also be closed by a key press or a manual StopLoadingScreen call, so always clean up here
-	if (SamplingInputHandle.IsValid())
-	{
-		FCoreDelegates::OnSamplingInput.Remove(SamplingInputHandle);
-		SamplingInputHandle.Reset();
-	}
+	RemovePSOPrecachePoll();
 
 	if (bPSOBoostActive)
 	{
