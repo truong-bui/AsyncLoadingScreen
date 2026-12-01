@@ -146,10 +146,15 @@ private:
 	bool IsNetworkReady() const;
 
 	/**
-	 * Polled from FCoreDelegates::OnSamplingInput while the loading screen is up; stops the loading screen once every
-	 * armed hold condition is satisfied (or timed out) and the minimum display time has elapsed
+	 * Polled from FSlateApplication::OnPostTick while the loading screen is up; stops the loading screen once every
+	 * armed hold condition is satisfied (or timed out) and the minimum display time has elapsed.
+	 * Bound to OnPostTick because the movie player's post-load wait loop ticks Slate every iteration on
+	 * every supported engine version, while FCoreDelegates::OnSamplingInput is only broadcast there on UE 5.7+
 	 */
-	void PollLoadingScreenHold();
+	void PollLoadingScreenHold(float DeltaTime);
+
+	/** Unbind PollLoadingScreenHold from FSlateApplication::OnPostTick, if bound */
+	void RemoveLoadingScreenHoldPoll();
 
 	/** Stops the loading screen and releases everything the hold has bound */
 	void ReleaseLoadingScreenHold();
@@ -192,7 +197,7 @@ private:
 	/** The engine's minimum display time is bypassed by StopMovie(), so it is enforced manually in PollLoadingScreenHold */
 	float CachedMinimumDisplayTime = -1.0f;
 	double MoviePlaybackStartTime = 0.0;
-	FDelegateHandle SamplingInputHandle;
+	FDelegateHandle PostTickHandle;
 
 	// Multiplayer state
 
