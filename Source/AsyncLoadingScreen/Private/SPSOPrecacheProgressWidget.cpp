@@ -78,7 +78,8 @@ int32 SPSOPrecacheProgressWidget::OnPaint(const FPaintArgs& Args, const FGeometr
 		if (!ProgressTextFormat.IsEmpty())
 		{
 			FFormatNamedArguments FormatArgs;
-			FormatArgs.Add(TEXT("Percent"), FText::AsNumber(FMath::RoundToInt(Percent * 100.0f)));
+			// Floor instead of round so "100" is only shown once every precompile has actually finished
+		FormatArgs.Add(TEXT("Percent"), FText::AsNumber(FMath::FloorToInt(Percent * 100.0f)));
 			FormatArgs.Add(TEXT("Remaining"), FText::AsNumber(NumPrecompilesRemaining));
 			ProgressText->SetText(FText::Format(ProgressTextFormat, FormatArgs));
 		}
