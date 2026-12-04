@@ -28,7 +28,8 @@ void SBackgroundWidget::Construct(const FArguments& InArgs, const FBackgroundSet
 	}
 
 	// Pick the image to display, if any is defined
-	int32 ImageIndex = INDEX_NONE;
+	ImageIndex = INDEX_NONE;
+	LastChangeTime = FPlatformTime::Seconds();
 	if (ImageBrushList.Num() > 0)
 	{
 		ImageIndex = FMath::RandRange(0, ImageBrushList.Num() - 1);
@@ -62,23 +63,33 @@ void SBackgroundWidget::Construct(const FArguments& InArgs, const FBackgroundSet
 						]
 				]
 		];
+
+	// A held loading screen lives in the game viewport, where an unchanged widget isn't painted again: ask for a paint now
+	// and then, so the image still changes on time
+	if (Interval > 0.0f && ImageBrushList.Num() > 1)
+	{
+		RegisterActiveTimer(FMath::Min(Interval, 0.5f), FWidgetActiveTimerDelegate::CreateLambda([this](double, float)
+		{
+			Invalidate(EInvalidateWidgetReason::Paint);
+			return EActiveTimerReturnType::Continue;
+		}));
+	}
 }
 
 int32 SBackgroundWidget::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
-	// Update the images if Interval > 0 and Images has more than one element
+	// Update the images if Interval > 0 and Images has more than one element: another image than the one on screen
 	if (Interval > 0.0f && ImageBrushList.Num() > 1)
 	{
-		TotalDeltaTime += Args.GetDeltaTime();
-
-		if (TotalDeltaTime >= Interval)
+		const double Now = FPlatformTime::Seconds();
+		if (Now - LastChangeTime >= Interval)
 		{
-			int32 ImageIndex = FMath::RandRange(0, ImageBrushList.Num() - 1);
+			ImageIndex = (FMath::Max(0, ImageIndex) + FMath::RandRange(1, ImageBrushList.Num() - 1)) % ImageBrushList.Num();
 
 			// Load background from settings
 			StaticCastSharedRef<SImage>(BackgroundWidget)->SetImage(ImageBrushList[ImageIndex]->GetSlateBrush());
 
-			TotalDeltaTime = 0.0f;
+			LastChangeTime = Now;
 		}
 	}
 

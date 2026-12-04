@@ -13,18 +13,18 @@
 
 int32 STipWidget::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
-	// Update the tip text if Interval > 0 and TipText has more than one element
+	// Update the tip text if Interval > 0 and TipText has more than one element: another tip than the one on screen
 	if (Interval > 0.0f && TipText.Num() > 1)
 	{
-		TotalDeltaTime += Args.GetDeltaTime();
-
-		if (TotalDeltaTime >= Interval)
+		const double Now = FPlatformTime::Seconds();
+		if (Now - LastChangeTime >= Interval)
 		{
-			int32 TipIndex = FMath::RandRange(0, TipText.Num() - 1);
+			const int32 Next = (TipIndex + FMath::RandRange(1, TipText.Num() - 1)) % TipText.Num();
+			TipIndex = Next;
 
 			StaticCastSharedRef<STextBlock>(TipWidget)->SetText(TipText[TipIndex]);
 
-			TotalDeltaTime = 0.0f;
+			LastChangeTime = Now;
 		}
 	}
 
@@ -38,7 +38,8 @@ void STipWidget::Construct(const FArguments& InArgs, const FTipSettings& Setting
 
 	if (TipText.Num() > 0)
 	{
-		int32 TipIndex = FMath::RandRange(0, TipText.Num() - 1);
+		TipIndex = FMath::RandRange(0, TipText.Num() - 1);
+		LastChangeTime = FPlatformTime::Seconds();
 		
 		if (Settings.bSetDisplayTipTextManually == true)
 		{
@@ -61,6 +62,16 @@ void STipWidget::Construct(const FArguments& InArgs, const FTipSettings& Setting
 				.WrapTextAt(Settings.TipWrapAt)
 				.Text(TipText[TipIndex])			
 		];
-		
+
+		// A held loading screen lives in the game viewport, where an unchanged widget isn't painted again: ask for a paint
+		// now and then, so the tip still changes on time
+		if (Interval > 0.0f && TipText.Num() > 1)
+		{
+			RegisterActiveTimer(FMath::Min(Interval, 0.5f), FWidgetActiveTimerDelegate::CreateLambda([this](double, float)
+			{
+				Invalidate(EInvalidateWidgetReason::Paint);
+				return EActiveTimerReturnType::Continue;
+			}));
+		}
 	}
 }
