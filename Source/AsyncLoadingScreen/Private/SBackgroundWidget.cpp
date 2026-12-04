@@ -13,17 +13,20 @@
 #include "Widgets/Layout/SBorder.h"
 #include "Engine/Texture2D.h"
 #include "AsyncLoadingScreenLibrary.h"
+#include "AsyncLoadingScreen.h"
 
 void SBackgroundWidget::Construct(const FArguments& InArgs, const FBackgroundSettings& Settings)
 {
 	Interval = Settings.UpdateInterval;
 
 	ImageBrushList.Empty();
+	ImageList.Empty();
 	for (auto& Image : Settings.Images)
 	{
 		if (Image != nullptr)
 		{
 			ImageBrushList.Add(FDeferredCleanupSlateBrush::CreateBrush(Image));
+			ImageList.Add(Image.Get());
 		}
 	}
 
@@ -34,6 +37,13 @@ void SBackgroundWidget::Construct(const FArguments& InArgs, const FBackgroundSet
 	{
 		ImageIndex = FMath::RandRange(0, ImageBrushList.Num() - 1);
 
+		// A screen that takes over from the last one starts on the image it showed
+		if (const UTexture2D* Continued = AsyncLoadingScreen::GetContinuedBackground())
+		{
+			const int32 Found = ImageList.IndexOfByKey(Continued);
+			ImageIndex = Found != INDEX_NONE ? Found : ImageIndex;
+		}
+
 		if (Settings.bSetDisplayBackgroundManually == true)
 		{
 			if (ImageBrushList.IsValidIndex(UAsyncLoadingScreenLibrary::GetDisplayBackgroundIndex()))
@@ -43,6 +53,11 @@ void SBackgroundWidget::Construct(const FArguments& InArgs, const FBackgroundSet
 				Interval = 0.0f;
 			}
 		}
+	}
+
+	if (ImageIndex != INDEX_NONE)
+	{
+		AsyncLoadingScreen::NoteShownBackground(ImageList[ImageIndex].Get());
 	}
 
 	// Always build the border so the background color renders even when no image is defined
@@ -88,6 +103,7 @@ int32 SBackgroundWidget::OnPaint(const FPaintArgs& Args, const FGeometry& Allott
 
 			// Load background from settings
 			StaticCastSharedRef<SImage>(BackgroundWidget)->SetImage(ImageBrushList[ImageIndex]->GetSlateBrush());
+			AsyncLoadingScreen::NoteShownBackground(ImageList[ImageIndex].Get());
 
 			LastChangeTime = Now;
 		}

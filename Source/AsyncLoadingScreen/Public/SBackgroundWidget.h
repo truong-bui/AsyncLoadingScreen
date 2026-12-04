@@ -12,6 +12,7 @@
 
 struct FBackgroundSettings;
 class FDeferredCleanupSlateBrush;
+class UTexture2D;
 
 /**
  * Background widget
@@ -27,7 +28,6 @@ public:
 
 	int32 OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const override;
 protected:
-	// Current total delta time
 	// When the image last changed, in platform seconds. Real time, not the paints' delta times: a held loading screen is a
 	// viewport widget, which Slate's invalidation may not repaint every frame.
 	mutable double LastChangeTime = 0.0;
@@ -40,6 +40,9 @@ protected:
 
 	// Image slate brush list
 	TArray<TSharedPtr<FDeferredCleanupSlateBrush>> ImageBrushList;
+
+	// The brushes' images, to report the one on screen (AsyncLoadingScreen::MakeLoadingScreenWidget continues with it)
+	TArray<TWeakObjectPtr<const UTexture2D>> ImageList;
 
 private:
 	// Placeholder widget

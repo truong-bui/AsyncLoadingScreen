@@ -46,8 +46,9 @@ protected:
 	// Current image sequence index
 	mutable int32 ImageIndex = 0;
 
-	// Current total delta time
-	mutable float TotalDeltaTime = 0.0f;
+	// When the image sequence last moved on (FPlatformTime::Seconds). Paints don't come every frame under global
+	// invalidation, so the sequence keeps to the clock, not to the paints' delta time.
+	mutable double LastFrameTime = 0.0;
 
 	//Time in second to update the images, the smaller value the faster of the animation. A zero value will update the images every frame.
 	float Interval = 0.05f;	

@@ -16,10 +16,11 @@
 #include "Widgets/Text/STextBlock.h"
 
 int32 SLoadingWidget::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
-{		
-	TotalDeltaTime += Args.GetDeltaTime();
+{
+	const double Now = FPlatformTime::Seconds();
+	const double Elapsed = Now - LastFrameTime;
 
-	if (TotalDeltaTime >= Interval)
+	if (Elapsed >= Interval)
 	{
 		if (CleanupBrushList.Num() > 1)
 		{
@@ -45,7 +46,7 @@ int32 SLoadingWidget::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedG
 		}
 
 		// Keep the remainder so updates track the configured interval, without a catch-up burst after a long frame
-		TotalDeltaTime = (Interval > 0.0f) ? FMath::Fmod(TotalDeltaTime, Interval) : 0.0f;
+		LastFrameTime = (Interval > 0.0f) ? Now - FMath::Fmod(Elapsed, (double)Interval) : Now;
 	}
 	
 
@@ -89,6 +90,20 @@ void SLoadingWidget::ConstructLoadingIcon(const FLoadingWidgetSettings& Settings
 
 			// Update play animation interval
 			Interval = Settings.ImageSequenceSettings.Interval;
+			LastFrameTime = FPlatformTime::Seconds();
+
+			if (CleanupBrushList.Num() > 1)
+			{
+				// The frames change in OnPaint, which the Slate loading thread calls every frame. With global invalidation
+				// on, the movie player's wait loop after the level has loaded, and the screen held in the game viewport,
+				// draw from Slate's cache and only call OnPaint when the widget is invalidated: ask for a repaint often
+				// enough to keep to the interval.
+				RegisterActiveTimer(FMath::Min(Interval * 0.5f, 0.5f), FWidgetActiveTimerDelegate::CreateLambda([this](double, float)
+				{
+					Invalidate(EInvalidateWidgetReason::Paint);
+					return EActiveTimerReturnType::Continue;
+				}));
+			}
 		}
 		else
 		{

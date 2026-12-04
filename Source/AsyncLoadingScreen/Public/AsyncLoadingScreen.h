@@ -14,7 +14,9 @@
 
 struct FALoadingScreenSettings;
 struct FLoadingScreenAttributes;
+class SWidget;
 class UNetDriver;
+class UTexture2D;
 class UWorld;
 
 DECLARE_LOG_CATEGORY_EXTERN(LogAsyncLoadingScreen, Log, All);
@@ -35,6 +37,23 @@ namespace AsyncLoadingScreen
 	 * from the previous screen. Safe to call from the Slate loading thread.
 	 */
 	ASYNCLOADINGSCREEN_API bool IsLoadingFinished();
+
+	/**
+	 * Builds the loading screen's widget for these settings, in their layout, as the plugin draws it: for a game that keeps
+	 * its own cover up after the level has loaded (while its world streams in, say) and wants it to be the same screen.
+	 * Call it on the game thread.
+	 *
+	 * @param Settings				The screen's settings, usually a copy of the Default Loading Screen with some changes
+	 * @param bContinueLastScreen	Start on the background and the tip the last loading screen showed, when the settings
+	 *								have them, so the new screen takes over from it without a change of picture
+	 */
+	ASYNCLOADINGSCREEN_API TSharedRef<SWidget> MakeLoadingScreenWidget(const FALoadingScreenSettings& Settings, bool bContinueLastScreen = false);
+
+	// The background and tip widgets report what they show, and ask what to continue with; not for use outside the plugin.
+	void NoteShownBackground(const UTexture2D* Image);
+	void NoteShownTip(const FText& Tip);
+	const UTexture2D* GetContinuedBackground();
+	bool GetContinuedTip(FText& OutTip);
 }
 
 class FAsyncLoadingScreenModule : public IModuleInterface
@@ -164,6 +183,7 @@ private:
 
 	/** Builds the layout widget configured for the given loading screen */
 	static TSharedRef<class SWidget> MakeLayoutWidget(const FALoadingScreenSettings& LoadingScreenSettings);
+	friend TSharedRef<SWidget> AsyncLoadingScreen::MakeLoadingScreenWidget(const FALoadingScreenSettings& Settings, bool bContinueLastScreen);
 
 	/**
 	 * Mounts / unmounts the loading screen in the game viewport. Used for everything that has to stay on screen while the

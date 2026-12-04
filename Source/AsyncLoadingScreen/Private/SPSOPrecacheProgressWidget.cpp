@@ -53,6 +53,14 @@ void SPSOPrecacheProgressWidget::Construct(const FArguments& InArgs, const FPSOP
 
 	// The attribute is also evaluated while collapsed, unlike OnPaint, so the widget can show up once precache work appears
 	SetVisibility(TAttribute<EVisibility>::CreateSP(this, &SPSOPrecacheProgressWidget::GetProgressVisibility));
+
+	// With global invalidation on, the movie player's wait loop (where the PSO wait happens) draws from Slate's cache and
+	// only calls OnPaint when the widget is invalidated
+	RegisterActiveTimer(FMath::Min(Interval * 0.5f, 0.5f), FWidgetActiveTimerDelegate::CreateLambda([this](double, float)
+	{
+		Invalidate(EInvalidateWidgetReason::Paint);
+		return EActiveTimerReturnType::Continue;
+	}));
 }
 
 EVisibility SPSOPrecacheProgressWidget::GetProgressVisibility() const
@@ -62,12 +70,13 @@ EVisibility SPSOPrecacheProgressWidget::GetProgressVisibility() const
 
 int32 SPSOPrecacheProgressWidget::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
-	TotalDeltaTime += Args.GetDeltaTime();
+	const double Now = FPlatformTime::Seconds();
+	const double Elapsed = Now - LastUpdateTime;
 
-	if (TotalDeltaTime >= Interval)
+	if (Elapsed >= Interval)
 	{
 		// Keep the remainder so updates track the configured interval, without a catch-up burst after a long frame
-		TotalDeltaTime = (Interval > 0.0f) ? FMath::Fmod(TotalDeltaTime, Interval) : 0.0f;
+		LastUpdateTime = (Interval > 0.0f) ? Now - FMath::Fmod(Elapsed, (double)Interval) : Now;
 
 		const uint32 NumPrecompilesRemaining = FShaderPipelineCache::NumPrecompilesRemaining();
 		PeakRemaining = FMath::Max(PeakRemaining, NumPrecompilesRemaining);

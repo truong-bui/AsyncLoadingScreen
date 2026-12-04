@@ -69,6 +69,55 @@ namespace AsyncLoadingScreen
 	{
 		GIsViewportHostedScreen.store(bViewportHosted, std::memory_order_relaxed);
 	}
+
+	// What the last loading screen showed: written by its widgets, on the Slate loading thread while the movie player
+	// hosts the screen, and read on the game thread
+	static FCriticalSection GShownLock;
+	static TWeakObjectPtr<const UTexture2D> GShownBackground;
+	static FText GShownTip;
+
+	// True while MakeLoadingScreenWidget builds a screen that continues the last one (game thread only)
+	static bool GContinueLastScreen = false;
+
+	void NoteShownBackground(const UTexture2D* Image)
+	{
+		FScopeLock Lock(&GShownLock);
+		GShownBackground = Image;
+	}
+
+	void NoteShownTip(const FText& Tip)
+	{
+		FScopeLock Lock(&GShownLock);
+		GShownTip = Tip;
+	}
+
+	const UTexture2D* GetContinuedBackground()
+	{
+		if (!GContinueLastScreen)
+		{
+			return nullptr;
+		}
+		FScopeLock Lock(&GShownLock);
+		return GShownBackground.Get();
+	}
+
+	bool GetContinuedTip(FText& OutTip)
+	{
+		if (!GContinueLastScreen)
+		{
+			return false;
+		}
+		FScopeLock Lock(&GShownLock);
+		OutTip = GShownTip;
+		return !OutTip.IsEmpty();
+	}
+
+	TSharedRef<SWidget> MakeLoadingScreenWidget(const FALoadingScreenSettings& Settings, bool bContinueLastScreen)
+	{
+		check(IsInGameThread());
+		TGuardValue<bool> Continue(GContinueLastScreen, bContinueLastScreen);
+		return FAsyncLoadingScreenModule::MakeLayoutWidget(Settings);
+	}
 }
 
 void FAsyncLoadingScreenModule::StartupModule()

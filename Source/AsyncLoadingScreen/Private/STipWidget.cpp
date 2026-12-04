@@ -10,6 +10,7 @@
 #include "LoadingScreenSettings.h"
 #include "Widgets/Text/STextBlock.h"
 #include "AsyncLoadingScreenLibrary.h"
+#include "AsyncLoadingScreen.h"
 
 int32 STipWidget::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeometry, const FSlateRect& MyCullingRect, FSlateWindowElementList& OutDrawElements, int32 LayerId, const FWidgetStyle& InWidgetStyle, bool bParentEnabled) const
 {
@@ -23,6 +24,7 @@ int32 STipWidget::OnPaint(const FPaintArgs& Args, const FGeometry& AllottedGeome
 			TipIndex = Next;
 
 			StaticCastSharedRef<STextBlock>(TipWidget)->SetText(TipText[TipIndex]);
+			AsyncLoadingScreen::NoteShownTip(TipText[TipIndex]);
 
 			LastChangeTime = Now;
 		}
@@ -40,6 +42,14 @@ void STipWidget::Construct(const FArguments& InArgs, const FTipSettings& Setting
 	{
 		TipIndex = FMath::RandRange(0, TipText.Num() - 1);
 		LastChangeTime = FPlatformTime::Seconds();
+
+		// A screen that takes over from the last one starts on the tip it showed
+		FText Continued;
+		if (AsyncLoadingScreen::GetContinuedTip(Continued))
+		{
+			const int32 Found = TipText.IndexOfByPredicate([&Continued](const FText& Tip) { return Tip.EqualTo(Continued); });
+			TipIndex = Found != INDEX_NONE ? Found : TipIndex;
+		}
 		
 		if (Settings.bSetDisplayTipTextManually == true)
 		{
@@ -50,6 +60,8 @@ void STipWidget::Construct(const FArguments& InArgs, const FTipSettings& Setting
 				Interval = 0.0f;
 			}
 		}
+
+		AsyncLoadingScreen::NoteShownTip(TipText[TipIndex]);
 
 		ChildSlot
 		[

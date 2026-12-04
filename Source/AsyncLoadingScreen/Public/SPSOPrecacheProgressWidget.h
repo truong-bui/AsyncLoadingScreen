@@ -34,8 +34,10 @@ private:
 	/** Visibility attribute getter; also evaluated while collapsed so the widget can appear once precache work shows up */
 	EVisibility GetProgressVisibility() const;
 
-	// Progress is updated in OnPaint because active timers don't tick on the Slate loading thread during a blocking load
-	mutable float TotalDeltaTime = 0.0f;
+	// Progress is updated in OnPaint because active timers don't tick on the Slate loading thread during a blocking load.
+	// An active timer asks for the paints where Slate draws from its cache (global invalidation), so the updates keep to
+	// the clock (FPlatformTime::Seconds), not to the paints' delta time.
+	mutable double LastUpdateTime = 0.0;
 
 	// The highest number of remaining precompiles seen so far, used as the denominator of the progress fraction
 	mutable uint32 PeakRemaining = 0;
