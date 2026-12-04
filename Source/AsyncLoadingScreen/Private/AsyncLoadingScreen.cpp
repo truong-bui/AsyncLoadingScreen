@@ -345,11 +345,14 @@ void FAsyncLoadingScreenModule::ArmLoadingScreenHold(const FALoadingScreenSettin
 		}
 	}
 
-	if (bWaitForPSOPrecache)
+	if (bWaitForPSOPrecache || bWaitForNetworkReady)
 	{
 		// Keep the movie player's wait loop alive past level-load completion; PollLoadingScreenHold calls StopMovie() once
 		// PSO precaching is done, so any user-configured bWaitForManualStop is taken over by the plugin.
-		// Only the PSO wait may do this: it needs no engine tick, because PSO compilation runs on task threads.
+		// Only the PSO wait may hold the loop: it needs no engine tick, because PSO compilation runs on task threads. The
+		// network wait only needs the poll to run once the level has loaded, to mount the hold widget in the game viewport
+		// and stop the movie: without a manual stop the movie player can end before this module hears the level loaded
+		// (its PostLoadMapWithWorld handler runs first, see PollLoadingScreenHold), and the hold would never be shown.
 		LoadingScreen.bWaitForManualStop = true;
 	}
 
@@ -486,6 +489,14 @@ void FAsyncLoadingScreenModule::HideHoldWidget()
 	GManualHold = false;
 	AsyncLoadingScreen::SetIsViewportHostedScreen(false);
 	AsyncLoadingScreen::SetIsWaitingForNetwork(false);
+
+	if (bHoldWidgetContinuesScreen)
+	{
+		// The screen the movie player handed over (HandOffToHoldWidget) is over now
+		bHoldWidgetContinuesScreen = false;
+		RemoveFailureHandlers();
+		UAsyncLoadingScreenLibrary::SetLoadingScreenHold(false);
+	}
 }
 
 bool FAsyncLoadingScreenModule::TickHold(float DeltaTime)
@@ -626,18 +637,20 @@ void FAsyncLoadingScreenModule::HandlePostLoadMap(UWorld* LoadedWorld)
 	bLevelLoadFinished = true;
 	HoldPhaseStartTime = FPlatformTime::Seconds();
 
-	// Mount the hold before the movie player tears its own screen down. This module's PostLoadMapWithWorld handler is
-	// registered at startup, while the movie player only binds its own from inside OnPreLoadMap, so this runs first and
-	// no frame is presented in between.
+	// Mount the hold before the movie player tears its own screen down. After a level load this runs from
+	// PollLoadingScreenHold, inside the movie player's wait loop (its PostLoadMapWithWorld handler runs before this
+	// module's), so no frame of the game is presented in between; HandOffToHoldWidget then stops the movie.
 	if (bWaitForNetworkReady && !GHoldWidget.IsValid() && !IsNetworkReady())
 	{
+		// It takes over from the movie player's screen: start on the picture and the tip that one showed
+		TGuardValue<bool> Continue(AsyncLoadingScreen::GContinueLastScreen, true);
 		ShowHoldWidget();
 	}
 }
 
 void FAsyncLoadingScreenModule::HandleTravelFailure(UWorld* World, ETravelFailure::Type FailureType, const FString& ErrorString)
 {
-	if (bScreenActive)
+	if (bScreenActive || bHoldWidgetContinuesScreen)
 	{
 		UE_LOG(LogAsyncLoadingScreen, Warning, TEXT("Stopping the loading screen because travel failed (%s): %s"), ETravelFailure::ToString(FailureType), *ErrorString);
 		ReleaseLoadingScreenHold();
@@ -646,7 +659,7 @@ void FAsyncLoadingScreenModule::HandleTravelFailure(UWorld* World, ETravelFailur
 
 void FAsyncLoadingScreenModule::HandleNetworkFailure(UWorld* World, UNetDriver* NetDriver, ENetworkFailure::Type FailureType, const FString& ErrorString)
 {
-	if (bScreenActive)
+	if (bScreenActive || bHoldWidgetContinuesScreen)
 	{
 		UE_LOG(LogAsyncLoadingScreen, Warning, TEXT("Stopping the loading screen because of a network failure (%s): %s"), ENetworkFailure::ToString(FailureType), *ErrorString);
 		ReleaseLoadingScreenHold();
@@ -806,7 +819,6 @@ void FAsyncLoadingScreenModule::PollLoadingScreenHold(float DeltaTime)
 	}
 
 	bool bReadyToStop = true;
-	bool bWaitingForNetwork = false;
 
 	if (bWaitForPSOPrecache)
 	{
@@ -824,25 +836,38 @@ void FAsyncLoadingScreenModule::PollLoadingScreenHold(float DeltaTime)
 		}
 	}
 
-	if (bWaitForNetworkReady && !IsNetworkReady())
-	{
-		if (NetworkMaxWaitTime > 0.0f && (CurrentTime - HoldPhaseStartTime) >= NetworkMaxWaitTime)
-		{
-			UE_LOG(LogAsyncLoadingScreen, Warning, TEXT("Loading screen timed out after %.1f seconds waiting for the local player to finish joining the server."), NetworkMaxWaitTime);
-		}
-		else
-		{
-			bReadyToStop = false;
-			bWaitingForNetwork = true;
-		}
-	}
-
+	// The network wait never holds the movie player here. Its wait loop doesn't tick the engine, so the net driver never
+	// receives what IsNetworkReady waits for (a client's game state and its replicated player controller): a joining
+	// client would sit in LoadMap until the timeout. HandlePostLoadMap has mounted the hold widget in the game viewport,
+	// which waits for the network with the engine ticking once the movie stops.
+	const bool bWaitingForNetwork = bWaitForNetworkReady && !IsNetworkReady();
 	AsyncLoadingScreen::SetIsWaitingForNetwork(bWaitingForNetwork);
 
-	if (bReadyToStop)
+	if (!bReadyToStop)
+	{
+		return;
+	}
+
+	if (bWaitingForNetwork && GHoldWidget.IsValid())
+	{
+		HandOffToHoldWidget();
+	}
+	else
 	{
 		ReleaseLoadingScreenHold();
 	}
+}
+
+void FAsyncLoadingScreenModule::HandOffToHoldWidget()
+{
+	UE_LOG(LogAsyncLoadingScreen, Log, TEXT("The level has loaded; the loading screen stays in the game viewport until the local player has joined the server."));
+
+	// The network timeout measures the wait for the server, not the PSO wait before it
+	HoldPhaseStartTime = FPlatformTime::Seconds();
+	bWaitForPSOPrecache = false;
+	bHoldWidgetContinuesScreen = true;
+	RemoveLoadingScreenHoldPoll();
+	GetMoviePlayer()->StopMovie();
 }
 
 void FAsyncLoadingScreenModule::ReleaseLoadingScreenHold()
@@ -877,13 +902,14 @@ void FAsyncLoadingScreenModule::HandleMoviePlaybackFinished()
 	// The loading screen can also be closed by a key press or a manual StopLoadingScreen call, so always clean up here
 	RemoveLoadingScreenHoldPoll();
 
-	if (GEngine)
+	// Handed off to the hold widget in the game viewport (HandOffToHoldWidget): the screen is still up, so its timeout,
+	// the game's hold and the failure handlers that release it all stay. HideHoldWidget lets go of them.
+	const bool bHandedOff = bHoldWidgetContinuesScreen && GHoldWidget.IsValid();
+	if (!bHandedOff)
 	{
-		GEngine->OnTravelFailure().RemoveAll(this);
-		GEngine->OnNetworkFailure().RemoveAll(this);
+		bHoldWidgetContinuesScreen = false;
+		RemoveFailureHandlers();
 	}
-	TravelFailureHandle.Reset();
-	NetworkFailureHandle.Reset();
 
 	if (bPSOBoostActive)
 	{
@@ -904,11 +930,26 @@ void FAsyncLoadingScreenModule::HandleMoviePlaybackFinished()
 	bWaitForNetworkReady = false;
 	bSeamlessTravelScreenActive = false;
 	bLevelLoadFinished = false;
-	HoldPhaseStartTime = 0.0;
-	AsyncLoadingScreen::SetIsWaitingForNetwork(false);
 
-	// A hold the game asked for is scoped to the loading screen it was requested for
-	UAsyncLoadingScreenLibrary::SetLoadingScreenHold(false);
+	if (!bHandedOff)
+	{
+		HoldPhaseStartTime = 0.0;
+		AsyncLoadingScreen::SetIsWaitingForNetwork(false);
+
+		// A hold the game asked for is scoped to the loading screen it was requested for
+		UAsyncLoadingScreenLibrary::SetLoadingScreenHold(false);
+	}
+}
+
+void FAsyncLoadingScreenModule::RemoveFailureHandlers()
+{
+	if (GEngine)
+	{
+		GEngine->OnTravelFailure().RemoveAll(this);
+		GEngine->OnNetworkFailure().RemoveAll(this);
+	}
+	TravelFailureHandle.Reset();
+	NetworkFailureHandle.Reset();
 }
 
 

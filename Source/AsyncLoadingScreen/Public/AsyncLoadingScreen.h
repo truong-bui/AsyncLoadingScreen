@@ -178,6 +178,15 @@ private:
 	/** Stops the loading screen and releases everything the hold has bound */
 	void ReleaseLoadingScreenHold();
 
+	/**
+	 * Stops the movie player's screen but leaves the hold widget in the game viewport up, to wait for the network there
+	 * with the engine ticking. Inside the movie player's wait loop nothing arrives from the server.
+	 */
+	void HandOffToHoldWidget();
+
+	/** Unbinds HandleTravelFailure and HandleNetworkFailure, if bound */
+	void RemoveFailureHandlers();
+
 	/** Throws away loading screen attributes that were prepared for a screen that failed to start */
 	void DiscardPreparedLoadingScreen();
 
@@ -238,6 +247,11 @@ private:
 	float SeamlessTravelMaxWaitTime = 0.0f;
 	/** Set when the level load finishes; the hold timeouts are counted from there */
 	double HoldPhaseStartTime = 0.0;
+	/**
+	 * True from HandOffToHoldWidget until the hold widget comes down: the movie player's screen goes on in the game
+	 * viewport, and keeps its failure handlers and the game's hold until then
+	 */
+	bool bHoldWidgetContinuesScreen = false;
 	FDelegateHandle SeamlessTravelStartHandle;
 	FDelegateHandle PostLoadMapHandle;
 	FDelegateHandle TravelFailureHandle;
